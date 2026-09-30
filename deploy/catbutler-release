@@ -1,0 +1,84 @@
+#!/usr/bin/env bash
+set -euo pipefail
+[[ $EUID -eq 0 ]] || { echo 'Run through sudo'; exit 1; }
+[[ $# -eq 2 && $2 =~ ^[a-f0-9]{40}$ ]] || { echo 'Invalid arguments'; exit 1; }
+revision=$2
+artifact=/var/lib/catbutler-deploy/$revision.tar.gz
+[[ $1 == "$artifact" && -f $artifact && ! -L $artifact ]] || { echo 'Invalid artifact'; exit 1; }
+exec 9>/run/lock/catbutler-deploy.lock
+flock -w 600 9
+# Freeze the uploaded bytes into a root-only file before checking/extracting.
+checked=$(mktemp /var/lib/catbutler-deploy/.checked-XXXXXX.tar.gz)
+chmod 600 "$checked"
+cp -- "$artifact" "$checked"
+trap 'rm -f "$checked"' EXIT
+python3 /usr/local/lib/catbutler/verify-release.py "$checked" "$revision"
+release=$(mktemp -d "/opt/catbutler/releases/$revision-XXXXXX")
+chmod 755 "$release"
+tar --extract --gzip --file "$checked" --directory "$release" --no-same-owner --no-same-permissions
+python3 -m venv "$release/backend/.venv"
+"$release/backend/.venv/bin/pip" install --disable-pip-version-check -r "$release/backend/requirements.txt"
+"$release/backend/.venv/bin/pip" install --no-deps "$release"/backend/dist/*.whl
+token_file=/var/lib/catbutler-deploy/$revision.robot-token
+if [[ -f $token_file && ! -L $token_file ]]; then
+  python3 - "$token_file" <<'PY'
+from pathlib import Path
+import re,sys
+token=Path(sys.argv[1]).read_text().strip()
+if not re.fullmatch(r'[A-Za-z0-9_-]{20,200}',token):raise SystemExit('Invalid robot token')
+p=Path('/etc/catbutler/robot.env')
+p.write_text('API_BASE=https://cat.yhsun.cn\nDEVICE_TOKEN='+token+'\nROBOT_MODE=mock\nROBOT_DATA_DIR=/var/lib/catbutler-robot\nFRAME_INTERVAL=2\nMOCK_EVENT_SECONDS=120\n')
+p.chmod(0o600)
+PY
+  rm -f "$token_file"
+fi
+if [[ -f /etc/catbutler/robot.env ]]; then
+  python3 -m venv "$release/robot-mock/.venv"
+  "$release/robot-mock/.venv/bin/pip" install --disable-pip-version-check -r "$release/robot-mock/requirements.txt"
+fi
+DATA_DIR=/var/lib/catbutler FACE_MODEL=/var/lib/catbutler/models/dinov2-small-int8.onnx \
+  "$release/backend/.venv/bin/python" -c 'from app.main import app; assert app.title'
+install -o catbutler -g catbutler -m 644 "$release/models/dinov2-small-int8.onnx" /var/lib/catbutler/models/dinov2-small-int8.onnx
+printf 'CATBUTLER_RELEASE=%s\n' "$revision" > "$release/RELEASE.env"
+old=$(readlink -f /opt/catbutler/current || true)
+if [[ -f /var/lib/catbutler/catbutler.sqlite3 ]]; then
+  install -d -m 700 /var/backups/catbutler
+  python3 - <<'PY'
+import sqlite3, time
+src=sqlite3.connect('/var/lib/catbutler/catbutler.sqlite3')
+dst=sqlite3.connect('/var/backups/catbutler/before-'+str(int(time.time()))+'.sqlite3')
+src.backup(dst);dst.close();src.close()
+PY
+fi
+ln -s "$release" /opt/catbutler/current.new
+mv -Tf /opt/catbutler/current.new /opt/catbutler/current
+systemctl restart catbutler-backend || true
+passed=false
+for attempt in {1..30}; do
+  if python3 - "$revision" <<'PY'
+import json,sys,urllib.request
+with urllib.request.urlopen('http://127.0.0.1:8000/api/healthz',timeout=3) as r:
+    body=json.load(r)
+assert body['ok'] and body['release']==sys.argv[1]
+PY
+  then passed=true; break; fi
+  sleep 2
+done
+if [[ $passed != true ]]; then
+  if [[ -n $old && -d $old ]]; then
+    ln -s "$old" /opt/catbutler/current.new
+    mv -Tf /opt/catbutler/current.new /opt/catbutler/current
+    systemctl restart catbutler-backend
+    echo 'Health check failed; previous code restored (database retained)'
+  else
+    systemctl stop catbutler-backend
+    echo 'First deployment failed; inspect backend journal'
+  fi
+  exit 1
+fi
+if [[ -f /etc/catbutler/robot.env ]]; then
+  systemctl enable --now catbutler-robot
+  systemctl restart catbutler-robot
+fi
+rm -f "$artifact"
+echo "Backend deployed: $revision"

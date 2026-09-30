@@ -1,0 +1,23 @@
+[Unit]
+Description=Cat Butler API
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=catbutler
+Group=catbutler
+WorkingDirectory=/opt/catbutler/backend
+EnvironmentFile=/opt/catbutler/deploy/backend.env
+ExecStart=/opt/catbutler/backend/.venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8000 --workers 1 --proxy-headers --forwarded-allow-ips 127.0.0.1
+Restart=on-failure
+RestartSec=5
+MemoryMax=700M
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/catbutler
+
+[Install]
+WantedBy=multi-user.target
+

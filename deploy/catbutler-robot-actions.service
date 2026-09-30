@@ -1,0 +1,22 @@
+[Unit]
+Description=Cat Butler mock robot (GitHub Actions releases)
+After=network-online.target catbutler-backend.service
+Wants=network-online.target
+ConditionPathExists=/etc/catbutler/robot.env
+
+[Service]
+User=catbutler
+Group=catbutler
+WorkingDirectory=/opt/catbutler/current/robot-mock
+EnvironmentFile=/etc/catbutler/robot.env
+ExecStart=/opt/catbutler/current/robot-mock/.venv/bin/python robot.py
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/catbutler-robot
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,23 @@
+[Unit]
+Description=Cat Butler Robot Mock Agent
+After=network-online.target catbutler-backend.service
+Wants=network-online.target
+
+[Service]
+User=catbutler
+Group=catbutler
+WorkingDirectory=/opt/catbutler/robot-mock
+EnvironmentFile=/opt/catbutler/deploy/robot.env
+ExecStart=/opt/catbutler/robot-mock/.venv/bin/python robot.py
+Restart=on-failure
+RestartSec=5
+MemoryMax=500M
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/catbutler-robot
+
+[Install]
+WantedBy=multi-user.target
+

@@ -1,0 +1,21 @@
+listening-port=3478
+fingerprint
+use-auth-secret
+static-auth-secret=REPLACE_WITH_TURN_SECRET_FROM_BACKEND_ENV
+realm=cat.yhsun.cn
+server-name=cat.yhsun.cn
+min-port=49160
+max-port=49200
+total-quota=8
+user-quota=2
+max-bps=4000000
+stale-nonce=600
+no-cli
+no-multicast-peers
+no-loopback-peers
+denied-peer-ip=10.0.0.0-10.255.255.255
+denied-peer-ip=172.16.0.0-172.31.255.255
+denied-peer-ip=192.168.0.0-192.168.255.255
+denied-peer-ip=0.0.0.0-0.255.255.255
+# 云服务器有 NAT 时设置：external-ip=公网IP/内网IP
+
