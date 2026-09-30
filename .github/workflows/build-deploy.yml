@@ -46,10 +46,10 @@ jobs:
           python3 - <<'PY'
           import base64,os
           from pathlib import Path
-          root=Path('mobile/signing');root.mkdir(mode=0o700)
+          root=Path('mobile/signing');root.mkdir(mode=0o700,exist_ok=True)
           for variable,name in [('KEYSTORE_BASE64','cat-butler-release.keystore'),('SIGNING_PROPERTIES_BASE64','signing.properties')]:
-              value=os.environ.get(variable,'')
-              if not value:raise SystemExit('Configure repository signing Secrets before a release build')
+              value=''.join(os.environ.get(variable,'').split())
+              if not value:raise SystemExit('Missing repository Secret: '+variable+'; configure both release signing Secrets')
               path=root/name;path.write_bytes(base64.b64decode(value,validate=True));path.chmod(0o600)
           PY
       - name: Build standalone APK
@@ -84,13 +84,15 @@ jobs:
         with:
           python-version: '3.12'
           cache: pip
-          cache-dependency-path: backend/requirements.txt
+          cache-dependency-path: |
+            backend/requirements.txt
+            backend/requirements-dev.txt
       - name: Install and test backend
         run: |
-          python -m pip install -r backend/requirements.txt pytest==8.3.5 build==1.2.2.post1
+          python -m pip install -r backend/requirements-dev.txt
           PYTHONPATH=backend python -m pytest -q backend/tests scripts/tests
           python -m compileall -q backend robot-mock scripts deploy
-          bash -n deploy/bootstrap-actions.sh deploy/catbutler-release
+          bash -n deploy/bootstrap-actions.sh deploy/setup-nginx-bt.sh deploy/catbutler-release
       - name: Build wheel and deployment archive
         run: |
           python -m build --wheel backend
@@ -131,3 +133,44 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
           ROBOT_DEVICE_TOKEN: ${{ secrets.ROBOT_DEVICE_TOKEN }}
         run: python scripts/actions-deploy.py release/backend-release.tar.gz
+
+  release:
+    needs: [android, backend]
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: cat-butler-apk-${{ github.run_number }}
+          path: apk
+      - name: Publish signed APK to GitHub Releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_SHA: ${{ github.sha }}
+          RUN_NUMBER: ${{ github.run_number }}
+        run: |
+          tag="v1.0.$RUN_NUMBER"
+          mapfile -t apks < <(find apk -type f -name 'app-release.apk')
+          [[ ${#apks[@]} -eq 1 ]] || { echo 'Expected exactly one signed release APK'; exit 1; }
+          mkdir publish
+          cp "${apks[0]}" "publish/cat-butler-$tag.apk"
+          (cd publish && sha256sum "cat-butler-$tag.apk" > SHA256SUMS.txt)
+          cat > release-notes.md <<EOF
+          宠物猫智能管家安卓应用 $tag
+
+          下载 cat-butler-$tag.apk 安装。默认后端地址：https://cat.yhsun.cn
+          构建提交：$RELEASE_SHA
+          附件 SHA256SUMS.txt 可用于校验下载文件。
+          后端部署状态请查看本次 Actions 的 deploy 任务。
+          EOF
+          if gh release view "$tag" >/dev/null 2>&1; then
+            existing_sha=$(gh api "repos/$GH_REPO/commits/$tag" --jq .sha)
+            [[ $existing_sha == "$RELEASE_SHA" ]] || { echo 'Release tag points to another commit'; exit 1; }
+            gh release upload "$tag" publish/*.apk publish/SHA256SUMS.txt --clobber
+          else
+            gh release create "$tag" publish/*.apk publish/SHA256SUMS.txt               --target "$RELEASE_SHA" --title "猫咪管家 $tag" --notes-file release-notes.md
+          fi

@@ -97,3 +97,16 @@ sudo journalctl -u catbutler-backend -n 80 --no-pager
 部署会写 `/etc/catbutler/robot.env`、安装模拟端依赖并启动 `catbutler-robot.service`。摄像头为动态模拟画面、音频为测试音；如厕数据和铲砂命令均可模拟。没有该 Secret 时不会创建陌生设备或替用户注册账户。
 
 真机机器人仍独立运行在树莓派；其接入方式见 `DEPLOY.md` 和 `API.md`。猫群识别与真实传感器、持续通话的验收边界见 `VALIDATION.md`。
+
+## 后端测试与 APK Releases
+
+CI 使用 `backend/requirements-dev.txt` 安装运行及测试依赖，包含 TestClient 必需的 httpx。
+
+在仓库 Secrets 中设置 `KEYSTORE_BASE64`（发布 keystore 的 Base64）和 `SIGNING_PROPERTIES_BASE64`（签名属性文件的 Base64），保持与原 APK 的签名一致。两个值均不可提交到仓库。可在本地原项目目录执行：
+
+```bash
+base64 -w 0 mobile/signing/cat-butler-release.keystore
+base64 -w 0 mobile/signing/signing.properties
+```
+
+手动运行构建工作流后，android 和 backend 均成功时，release 任务自动创建 `v1.0.<run_number>` Release，上传已验签 APK 和 SHA256SUMS.txt；无需另配 GitHub PAT。release 任务使用本次工作流的 GITHUB_TOKEN 和 contents:write 权限。后端 deploy 是独立任务，其成功状态不由 APK 发布代表。
