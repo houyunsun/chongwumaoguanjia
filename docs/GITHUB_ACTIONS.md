@@ -1,5 +1,15 @@
 # GitHub 私有仓库、自动构建与服务器部署
 
+> 当前仓库工作流仅手动触发；上传源码不会自动部署。尚需在仓库配置 Secrets。
+
+## 宝塔 Nginx 初始化
+
+初始化支持 `/www/server/nginx/sbin/nginx`，使用宝塔已加载的 `/www/server/panel/vhost/nginx/*.conf` 目录。未存在同域名站点时，创建 `cat.yhsun.cn.conf`，使用 Certbot webroot 申请证书，并通过 `certbot.timer` 续期；续期成功后只重载宝塔 Nginx。不安装 Ubuntu Nginx 或使用 Certbot Nginx 插件。
+
+已有用户管理的 `cat.yhsun.cn` 站点时，脚本仍会停止并打印配置路径，需要先针对该站点集成。创建站点前验证已有 Nginx 配置；证书申请失败时恢复该脚本修改前的站点配置。其他初始化步骤不作整体事务回滚。云安全组需要开放 TCP 80/443。
+
+请在 Actions 中选择 **One-time Ubuntu server bootstrap → Run workflow → main**，启动新运行。旧运行的 Re-run 使用旧提交，无法获得此修复。成功后设置 `SSH_KNOWN_HOSTS` 和 `SERVER_READY`，删除 `SSH_ROOT_PASSWORD`，再运行构建部署工作流。
+
 目标服务器：`39.106.231.33`，Ubuntu 24.04；域名：`cat.yhsun.cn`。
 
 **当前文件是已编写并在本地校验的配置。只有 GitHub Actions 执行成功、服务器公网 HTTPS 健康检查成功后，才算完成实际部署。**

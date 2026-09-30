@@ -7,25 +7,38 @@ source /etc/os-release
 domain=cat.yhsun.cn
 public_ip=39.106.231.33
 [[ -n ${DEPLOY_PUBLIC_KEY:-} && $DEPLOY_PUBLIC_KEY == ssh-ed25519\ * ]] || { echo 'Missing dedicated Ed25519 DEPLOY_PUBLIC_KEY'; exit 1; }
+nginx_mode=system
 if command -v nginx >/dev/null; then
   nginx_binary=$(readlink -f "$(command -v nginx)")
-  [[ $nginx_binary == /usr/sbin/nginx ]] || { echo 'Existing custom Nginx requires targeted integration; no changes made'; exit 1; }
-  python3 - <<'PY'
-import re, subprocess
+  case "$nginx_binary" in
+    /usr/sbin/nginx) ;;
+    /www/server/nginx/sbin/nginx) nginx_mode=bt ;;
+    *) echo "Unsupported Nginx path: $nginx_binary; no changes made"; exit 1 ;;
+  esac
+  export nginx_mode
+  python3 - <<'CHECK_NGINX'
+import os,re,subprocess
 text=subprocess.check_output(['nginx','-T'],stderr=subprocess.STDOUT,text=True)
+bt=os.environ['nginx_mode']=='bt'
+allowed='/www/server/panel/vhost/nginx/cat.yhsun.cn.conf' if bt else '/etc/nginx/sites-enabled/catbutler.conf'
+if bt and not re.search(r'\binclude\s+["\']?/www/server/panel/vhost/nginx/\*\.conf["\']?\s*;',text):
+    raise SystemExit('BT Nginx does not include the expected vhost directory; no changes made')
 current=''
 for line in text.splitlines():
     if line.startswith('# configuration file '):current=line.split('# configuration file ',1)[1].rstrip(':')
     clean=line.split('#',1)[0]
-    if re.search(r'\bserver_name\s+[^;]*\bcat\.yhsun\.cn\b',clean) and current!='/etc/nginx/sites-enabled/catbutler.conf':
-        raise SystemExit('Existing cat.yhsun.cn server block in '+current+' must be integrated before bootstrap; no changes made')
-PY
+    if re.search(r'\bserver_name\s+[^;]*\bcat\.yhsun\.cn\b',clean):
+        if current!=allowed or (bt and '# Managed by Cat Butler' not in open(allowed).read()):
+            raise SystemExit('Existing cat.yhsun.cn server block in '+current+' must be integrated before bootstrap; no changes made')
+CHECK_NGINX
 fi
 if ss -ltn | awk '{print $4}' | grep -Eq ':8000$' && ! systemctl is-active --quiet catbutler-backend; then
   echo 'Port 8000 is already in use; no changes made'; exit 1
 fi
 apt-get update
-DEBIAN_FRONTEND=noninteractive apt-get install -y python3-venv nginx certbot python3-certbot-nginx coturn ffmpeg sqlite3
+packages=(python3-venv certbot coturn ffmpeg sqlite3)
+if [[ $nginx_mode == system ]]; then packages+=(nginx python3-certbot-nginx); fi
+DEBIAN_FRONTEND=noninteractive apt-get install -y "${packages[@]}"
 id catbutler >/dev/null 2>&1 || useradd --system --home /var/lib/catbutler --shell /usr/sbin/nologin catbutler
 id catdeploy >/dev/null 2>&1 || useradd --create-home --shell /bin/bash catdeploy
 install -d -m 755 /opt/catbutler/releases /usr/local/lib/catbutler
@@ -61,6 +74,7 @@ install -m 644 deploy/catbutler-backend-actions.service /etc/systemd/system/catb
 install -m 644 deploy/catbutler-robot-actions.service /etc/systemd/system/catbutler-robot.service
 systemctl daemon-reload
 systemctl enable catbutler-backend
+if [[ $nginx_mode == system ]]; then
 install -m 644 deploy/nginx-api.conf /etc/nginx/snippets/catbutler-api.conf
 if [[ ! -f /etc/nginx/sites-available/catbutler.conf ]]; then
   cat > /etc/nginx/sites-available/catbutler.conf <<'NGINX'
@@ -76,6 +90,7 @@ ln -sf /etc/nginx/sites-available/catbutler.conf /etc/nginx/sites-enabled/catbut
 nginx -t
 systemctl enable --now nginx
 systemctl reload nginx
+fi
 if command -v ufw >/dev/null && ufw status | grep -q '^Status: active'; then
   ufw allow 80/tcp
   ufw allow 443/tcp
@@ -83,7 +98,11 @@ if command -v ufw >/dev/null && ufw status | grep -q '^Status: active'; then
   ufw allow 3478/udp
   ufw allow 49160:49200/udp
 fi
-certbot --nginx --non-interactive --agree-tos --register-unsafely-without-email --redirect -d "$domain"
+if [[ $nginx_mode == bt ]]; then
+  bash deploy/setup-nginx-bt.sh
+else
+  certbot --nginx --non-interactive --agree-tos --register-unsafely-without-email --redirect -d "$domain"
+fi
 systemctl enable --now certbot.timer
 python3 - <<'PY'
 from pathlib import Path
