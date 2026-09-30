@@ -106,13 +106,24 @@ fi
 systemctl enable --now certbot.timer
 python3 - <<'PY'
 from pathlib import Path
-import shutil,time,subprocess
+import hashlib,re,shutil,time,subprocess
 env=dict(line.split('=',1) for line in Path('/etc/catbutler/backend.env').read_text().splitlines() if line and not line.startswith('#') and '=' in line)
 p=Path('/etc/turnserver.conf')
 old=p.read_text() if p.exists() else ''
 active=[l.strip() for l in old.splitlines() if l.strip() and not l.lstrip().startswith('#')]
-if active and '# Managed by Cat Butler Actions bootstrap' not in old:
-    raise SystemExit('Existing non-default TURN config retained; merge it before advertising TURN credentials')
+# Ubuntu's shipped coturn config contains active directives. Compare the
+# installed conffile against dpkg's recorded package hash before calling it custom.
+package_default=False
+if p.exists():
+    recorded=subprocess.check_output(['dpkg-query','-W','-f=${Conffiles}','coturn'],text=True)
+    for line in recorded.splitlines():
+        parts=line.split()
+        if len(parts)>=2 and parts[0]==str(p) and re.fullmatch(r'[0-9a-f]{32}',parts[1]):
+            package_default=hashlib.md5(p.read_bytes()).hexdigest()==parts[1]
+            break
+if active and '# Managed by Cat Butler Actions bootstrap' not in old and not package_default:
+    raise SystemExit('TURN config differs from the packaged default: /etc/turnserver.conf; retained for manual integration')
+if package_default:print('Unmodified packaged coturn config detected; backing up and configuring Cat Butler TURN')
 if p.exists():shutil.copy2(p,p.with_name('turnserver.conf.backup-'+str(int(time.time()))))
 text='# Managed by Cat Butler Actions bootstrap\n'+Path('deploy/turnserver.conf.example').read_text().replace('REPLACE_WITH_TURN_SECRET_FROM_BACKEND_ENV',env['TURN_SECRET'])
 # Alibaba ECS may use private-interface/public-EIP mapping.
@@ -124,7 +135,7 @@ p.write_text(text);p.chmod(0o640);shutil.chown(p,user='root',group='turnserver')
 PY
 systemctl enable --now coturn
 systemctl restart coturn
-certbot renew --dry-run
+certbot renew --cert-name "$domain" --dry-run
 echo 'Bootstrap complete; server password is not used by ongoing deployments'
 echo 'Pinned host keys for SSH_KNOWN_HOSTS (public data):'
 for keyfile in /etc/ssh/ssh_host_*_key.pub; do
