@@ -19,6 +19,8 @@ GitHub 私有仓库、APK/后端自动构建与 Certbot 自动部署配置见 [G
 | `scripts/` | APK 构建脚本、实际 HTTP/WS/WebRTC 联通测试 |
 | `.github/workflows/` | 签名 APK、后端 wheel/部署产物构建，以及一次性服务器初始化 |
 
+树莓派本机部署与局域网 App 版本见 [本机部署说明](docs/PITEST.md)。
+
 ## 使用顺序
 
 1. 阅读 [部署说明](docs/DEPLOY.md)，在 Ubuntu 服务器安装后端并配置现有 HTTPS。

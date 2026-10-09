@@ -17,7 +17,7 @@ def package(root: Path, output: Path, revision: str):
     if len(wheels) != 1:
         raise ValueError('build exactly one backend wheel first')
     files = [root / 'backend/requirements.txt', *wheels]
-    for folder in ['backend/app', 'backend/scripts', 'robot-mock', 'models', 'deploy']:
+    for folder in ['backend/app', 'backend/scripts', 'robot-mock', 'models', 'deploy', 'pi-camera']:
         files.extend(p for p in (root / folder).rglob('*') if p.is_file()
                      and '__pycache__' not in p.parts and not p.name.endswith('.pyc')
                      and not p.name.endswith('.env'))

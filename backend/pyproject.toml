@@ -12,5 +12,8 @@ dynamic = ["dependencies"]
 [tool.setuptools]
 packages = ["app"]
 
+[tool.setuptools.package-data]
+app = ["web/*.html"]
+
 [tool.setuptools.dynamic]
 dependencies = {file = ["requirements.txt"]}

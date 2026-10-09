@@ -16,7 +16,9 @@ Image.MAX_IMAGE_PIXELS = 16_000_000
 class Vision:
     def __init__(self):
         cv2.setNumThreads(1)
-        self.detector = cv2.CascadeClassifier(cv2.data.haarcascades + 'haarcascade_frontalcatface_extended.xml')
+        self.cat_proto = Path(os.getenv('CAT_DETECT_PROTO', str(DATA / 'models/cat-detector/deploy.prototxt')))
+        self.cat_weights = Path(os.getenv('CAT_DETECT_MODEL', str(DATA / 'models/cat-detector/mobilenet_iter_73000.caffemodel')))
+        self.cat_net = None
         self.lock = threading.Lock()
         self.session = None
         self.tracks = {}
@@ -25,7 +27,7 @@ class Vision:
         self.model = Path(os.getenv('FACE_MODEL', str(DATA / 'models/dinov2-small-int8.onnx')))
 
     def status(self):
-        return {'ready': self.model.exists(), 'model': 'DINOv2-small INT8 + OpenCV 猫脸检测',
+        return {'ready': self.model.exists() and self.cat_proto.exists() and self.cat_weights.exists(), 'model': '本地 MobileNet-SSD 猫检测 + DINOv2 档案匹配',
           'threshold': self.threshold, 'margin': self.margin, 'validation': '需用实际猫照片和视频标定，未承诺识别准确率'}
 
     def decode(self, raw):
@@ -40,29 +42,24 @@ class Vision:
             raise ValueError('无法读取照片，请上传 JPEG 或 PNG') from exc
 
     def faces(self, image):
-        small=image.copy(); small.thumbnail((640,640))
-        gray=cv2.equalizeHist(cv2.cvtColor(np.asarray(small),cv2.COLOR_RGB2GRAY))
-        sh,sw=gray.shape; sx,sy=image.width/sw,image.height/sh; candidates=[]
-        # 猫常会歪头；小分辨率的倾斜检测增强仍保留拒识，不回退到全图猜身份。
-        for angle in (0,-20,20):
-            matrix=cv2.getRotationMatrix2D((sw/2,sh/2),angle,1)
-            transformed=cv2.warpAffine(gray,matrix,(sw,sh),borderMode=cv2.BORDER_REPLICATE)
-            boxes=self.detector.detectMultiScale(transformed,scaleFactor=1.05,minNeighbors=4,minSize=(45,45))
-            inverse=cv2.invertAffineTransform(matrix)
-            for x,y,w,h in boxes:
-                points=np.array([[x,y,1],[x+w,y,1],[x,y+h,1],[x+w,y+h,1]],dtype=np.float32)@inverse.T
-                x1=max(0,int(points[:,0].min()*sx));y1=max(0,int(points[:,1].min()*sy))
-                x2=min(image.width,int(points[:,0].max()*sx));y2=min(image.height,int(points[:,1].max()*sy))
-                if x2-x1>=60 and y2-y1>=60:candidates.append([x1,y1,x2-x1,y2-y1])
-        selected=[]
-        for b in sorted(candidates,key=lambda b:b[2]*b[3],reverse=True):
-            x,y,w,h=b
-            nested=False
-            for ox,oy,ow,oh in selected:
-                overlap=max(0,min(x+w,ox+ow)-max(x,ox))*max(0,min(y+h,oy+oh)-max(y,oy))
-                if overlap/min(w*h,ow*oh)>.55:nested=True;break
-            if not nested:selected.append(b)
-        return selected[:4]
+        # Use the same offline MobileNet-SSD detector as the Pi live preview.
+        if self.cat_net is None:
+            if not self.cat_proto.exists() or not self.cat_weights.exists():
+                raise RuntimeError('猫检测模型尚未安装')
+            self.cat_net = cv2.dnn.readNetFromCaffe(str(self.cat_proto), str(self.cat_weights))
+        array = cv2.cvtColor(np.asarray(image), cv2.COLOR_RGB2BGR)
+        self.cat_net.setInput(cv2.dnn.blobFromImage(array, .007843, (300,300), 127.5))
+        boxes=[]
+        for item in self.cat_net.forward().reshape(-1,7):
+            if int(item[1]) != 8 or item[2] < .45:
+                continue
+            coords=(item[3:7]*[image.width,image.height,image.width,image.height]).astype(int)
+            x1,y1,x2,y2=coords.tolist()
+            x1,y1=max(0,x1),max(0,y1)
+            x2,y2=min(image.width,x2),min(image.height,y2)
+            if x2-x1 >= 32 and y2-y1 >= 32:
+                boxes.append([x1,y1,x2-x1,y2-y1])
+        return boxes[:4]
 
     def embed(self, image):
         if not self.model.exists():
@@ -88,7 +85,7 @@ class Vision:
             im = self.decode(raw)
             boxes = self.faces(im)
             if len(boxes) != 1:
-                raise ValueError('请上传只有一只猫的清晰正面猫脸照片，避免遮挡或多人同框')
+                raise ValueError('请上传只有一只猫的清晰照片，包含头部和主要身体，避免遮挡')
             x,y,w,h = boxes[0]
             crop = im.crop((x,y,x+w,y+h))
             if cv2.Laplacian(cv2.cvtColor(np.asarray(crop), cv2.COLOR_RGB2GRAY), cv2.CV_64F).var() < 25:

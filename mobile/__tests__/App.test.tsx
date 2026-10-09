@@ -51,6 +51,21 @@ test('认证 JSON 请求与照片表单正确区分 Content-Type', async () => {
   expect(fetchMock.mock.calls[1][1].headers['Content-Type']).toBeUndefined();
 });
 
+test('允许指定树莓派局域网地址，拒绝其他 HTTP 地址及伪装主机', async () => {
+  await session.saveServer('http://10.183.1.105:8000');
+  expect(session.server).toBe('http://10.183.1.105:8000');
+  await session.saveServer('http://pitest.local:8000');
+  expect(session.server).toBe('http://pitest.local:8000');
+  for (const address of [
+    'http://10.183.1.106:8000',
+    'http://pitest.local.example.com:8000',
+    'http://name:password@pitest.local:8000',
+    'http://pitest.local:8000/api',
+  ]) {
+    await expect(session.saveServer(address)).rejects.toThrow('HTTPS');
+  }
+});
+
 test('旧账户请求的迟到 401 不会使新账户退出', async () => {
   const expired = jest.fn();
   session.setExpiredHandler(expired);
