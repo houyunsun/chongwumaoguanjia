@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 import json
 import logging
+import os
 from pathlib import Path
 import threading
 import time
@@ -11,6 +12,7 @@ import numpy as np
 from detector import Detector
 
 ROOT = Path(__file__).resolve().parent
+INTERVAL = 1 / max(1, min(15, float(os.getenv('DETECT_FPS', '5'))))
 condition = threading.Condition()
 frame = None
 sequence = 0
@@ -40,10 +42,10 @@ def worker():
                 updated = time.monotonic()
                 sequence += 1
                 state = {'ok':True,'cats':[{k:t[k] for k in ['id','bbox','confidence']} for t in cats],
-                         'count':len(cats),'total_ids':detector.next_id-1,'fps':round(1/max(0.2,elapsed),1),
+                         'count':len(cats),'total_ids':detector.next_id-1,'fps':round(1/max(INTERVAL,elapsed),1),
                          'error':None,'model':'MobileNet-SSD','inference':'raspberry-pi','width':image.shape[1],'height':image.shape[0]}
                 condition.notify_all()
-            time.sleep(max(0,0.2-(time.monotonic()-started)))
+            time.sleep(max(0,INTERVAL-(time.monotonic()-started)))
         except Exception as error:
             logging.exception('Camera/detection failure')
             with condition:

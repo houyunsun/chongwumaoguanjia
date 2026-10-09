@@ -19,15 +19,19 @@ class Vision:
         self.cat_proto = Path(os.getenv('CAT_DETECT_PROTO', str(DATA / 'models/cat-detector/deploy.prototxt')))
         self.cat_weights = Path(os.getenv('CAT_DETECT_MODEL', str(DATA / 'models/cat-detector/mobilenet_iter_73000.caffemodel')))
         self.cat_net = None
+        self.engine = os.getenv('CAT_DETECT_ENGINE', 'ssd' if os.getenv('CAT_DETECT_MODEL') else 'haar')
+        if self.engine not in ('ssd','haar'): raise RuntimeError('CAT_DETECT_ENGINE 必须为 ssd 或 haar')
+        self.haar = cv2.CascadeClassifier(cv2.data.haarcascades + 'haarcascade_frontalcatface_extended.xml')
         self.lock = threading.Lock()
         self.session = None
         self.tracks = {}
         self.threshold = float(os.getenv('FACE_THRESHOLD', '0.82'))
         self.margin = float(os.getenv('FACE_MARGIN', '0.06'))
+        self.track_ttl = float(os.getenv('FACE_TRACK_TTL', '4'))
         self.model = Path(os.getenv('FACE_MODEL', str(DATA / 'models/dinov2-small-int8.onnx')))
 
     def status(self):
-        return {'ready': self.model.exists() and self.cat_proto.exists() and self.cat_weights.exists(), 'model': '本地 MobileNet-SSD 猫检测 + DINOv2 档案匹配',
+        return {'ready': self.model.exists() and (self.engine == 'haar' or (self.cat_proto.exists() and self.cat_weights.exists())), 'model': '本地 MobileNet-SSD 猫检测 + DINOv2 档案匹配' if self.engine == 'ssd' else 'DINOv2-small INT8 + OpenCV 猫脸检测',
           'threshold': self.threshold, 'margin': self.margin, 'validation': '需用实际猫照片和视频标定，未承诺识别准确率'}
 
     def decode(self, raw):
@@ -42,6 +46,8 @@ class Vision:
             raise ValueError('无法读取照片，请上传 JPEG 或 PNG') from exc
 
     def faces(self, image):
+        if self.engine == 'haar':
+            return self._haar_faces(image)
         # Use the same offline MobileNet-SSD detector as the Pi live preview.
         if self.cat_net is None:
             if not self.cat_proto.exists() or not self.cat_weights.exists():
@@ -60,6 +66,31 @@ class Vision:
             if x2-x1 >= 32 and y2-y1 >= 32:
                 boxes.append([x1,y1,x2-x1,y2-y1])
         return boxes[:4]
+
+    def _haar_faces(self, image):
+        small=image.copy(); small.thumbnail((640,640))
+        gray=cv2.equalizeHist(cv2.cvtColor(np.asarray(small),cv2.COLOR_RGB2GRAY))
+        sh,sw=gray.shape; sx,sy=image.width/sw,image.height/sh; candidates=[]
+        # 猫常会歪头；小分辨率的倾斜检测增强仍保留拒识，不回退到全图猜身份。
+        for angle in (0,-20,20):
+            matrix=cv2.getRotationMatrix2D((sw/2,sh/2),angle,1)
+            transformed=cv2.warpAffine(gray,matrix,(sw,sh),borderMode=cv2.BORDER_REPLICATE)
+            boxes=self.haar.detectMultiScale(transformed,scaleFactor=1.05,minNeighbors=4,minSize=(45,45))
+            inverse=cv2.invertAffineTransform(matrix)
+            for x,y,w,h in boxes:
+                points=np.array([[x,y,1],[x+w,y,1],[x,y+h,1],[x+w,y+h,1]],dtype=np.float32)@inverse.T
+                x1=max(0,int(points[:,0].min()*sx));y1=max(0,int(points[:,1].min()*sy))
+                x2=min(image.width,int(points[:,0].max()*sx));y2=min(image.height,int(points[:,1].max()*sy))
+                if x2-x1>=60 and y2-y1>=60:candidates.append([x1,y1,x2-x1,y2-y1])
+        selected=[]
+        for b in sorted(candidates,key=lambda b:b[2]*b[3],reverse=True):
+            x,y,w,h=b
+            nested=False
+            for ox,oy,ow,oh in selected:
+                overlap=max(0,min(x+w,ox+ow)-max(x,ox))*max(0,min(y+h,oy+oh)-max(y,oy))
+                if overlap/min(w*h,ow*oh)>.55:nested=True;break
+            if not nested:selected.append(b)
+        return selected[:4]
 
     def embed(self, image):
         if not self.model.exists():
@@ -99,7 +130,7 @@ class Vision:
             with connect() as c:
                 refs = c.execute('SELECT p.embedding,c.id,c.number FROM photos p JOIN cats c ON p.cat_id=c.id WHERE c.owner=? AND c.active=1', (owner,)).fetchall()
             now = time.monotonic()
-            old = [t for t in self.tracks.get(device_id, []) if now-t['at'] < 4]
+            old = [t for t in self.tracks.get(device_id, []) if now-t['at'] < self.track_ttl]
             used, tracks, found = set(), [], []
             for box in boxes:
                 x,y,w,h = box

@@ -28,6 +28,10 @@ TOKEN=os.getenv('DEVICE_TOKEN','')
 MODE=os.getenv('ROBOT_MODE','mock')
 STORE=Path(os.getenv('ROBOT_DATA_DIR','./robot-data')); STORE.mkdir(parents=True,exist_ok=True)
 if MODE not in ('mock','real'): raise RuntimeError('ROBOT_MODE 只能是 mock 或 real')
+# PyAV wheels bundle ALSA with a build-time config prefix; use the host config.
+if Path('/usr/share/alsa/alsa.conf').exists():
+    os.environ.setdefault('ALSA_CONFIG_PATH','/usr/share/alsa/alsa.conf')
+    os.environ.setdefault('ALSA_CONFIG_DIR','/usr/share/alsa')
 
 
 def mock_image(t=None):
@@ -234,7 +238,7 @@ class Robot:
             video=ScaledVideo(self.relay.subscribe(self.player.video));audio=None
             if os.getenv('AUDIO_INPUT'):
                 if self.microphone is None:
-                    self.microphone=MediaPlayer(os.environ['AUDIO_INPUT'],format='alsa')
+                    self.microphone=MediaPlayer(os.environ['AUDIO_INPUT'],format='alsa',options={'sample_rate':'48000','channels':'1'})
                 if self.microphone.audio:audio=self.relay.subscribe(self.microphone.audio)
         pc.addTrack(video);item['tracks'].append(video)
         if audio:pc.addTrack(audio);item['tracks'].append(audio)
