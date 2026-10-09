@@ -17,6 +17,13 @@ setup_lock = threading.Lock()
 def homepage():
     return FileResponse(Path(__file__).with_name('web') / 'index.html')
 
+@router.get('/downloads/cat-butler.apk', include_in_schema=False)
+def android_package():
+    filename = os.getenv('LOCAL_APK_PATH')
+    if not os.getenv('LOCAL_ROBOT_ENV') or not filename or not Path(filename).is_file():
+        raise HTTPException(404, '本机安卓安装包尚未配置')
+    return FileResponse(filename, media_type='application/vnd.android.package-archive', filename='cat-butler-pitest.apk')
+
 @router.get('/api/local/status')
 def local_status(u=Depends(user)):
     configured = bool(os.getenv('LOCAL_ROBOT_ENV'))

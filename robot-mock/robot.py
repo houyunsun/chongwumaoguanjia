@@ -139,7 +139,8 @@ class Robot:
         options={'video_size':'640x480','framerate':'15'} if fmt=='v4l2' else {}
         self.player=MediaPlayer(source,format=fmt,options=options,timeout=10 if source.startswith('http') else None)
         if not self.player.video:raise RuntimeError('摄像头未提供视频轨')
-        track=self.relay.subscribe(self.player.video)
+        # The live camera must drop old frames when inference or teardown stalls.
+        track=self.relay.subscribe(self.player.video,buffered=False)
         while True:
             try:
                 self.latest=(await track.recv()).to_image()
@@ -235,11 +236,11 @@ class Robot:
             video,audio=MockVideo(),MockAudio()
         else:
             if not self.player:raise RuntimeError('真机摄像头尚未初始化')
-            video=ScaledVideo(self.relay.subscribe(self.player.video));audio=None
+            video=ScaledVideo(self.relay.subscribe(self.player.video,buffered=False));audio=None
             if os.getenv('AUDIO_INPUT'):
                 if self.microphone is None:
                     self.microphone=MediaPlayer(os.environ['AUDIO_INPUT'],format='alsa',options={'sample_rate':'48000','channels':'1'})
-                if self.microphone.audio:audio=self.relay.subscribe(self.microphone.audio)
+                if self.microphone.audio:audio=self.relay.subscribe(self.microphone.audio,buffered=False)
         pc.addTrack(video);item['tracks'].append(video)
         if audio:pc.addTrack(audio);item['tracks'].append(audio)
         answer=await pc.createAnswer();await pc.setLocalDescription(answer)
