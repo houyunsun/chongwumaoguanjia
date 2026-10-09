@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>实时看猫 · 多猫区分</title>
+  <style>
+    body {margin:0;overflow:hidden;background:#000;font-family:'Segoe UI',Arial,sans-serif;}
+    #container {position:relative;width:100vw;height:100dvh;}
+    #video {position:absolute;inset:0;width:100%;height:100%;object-fit:contain;}
+    #status {position:absolute;top:12px;left:12px;right:12px;width:fit-content;max-width:calc(100% - 60px);color:white;background:rgba(0,0,0,.65);backdrop-filter:blur(8px);padding:8px 18px;border-radius:20px;font-size:18px;font-weight:500;z-index:10;pointer-events:none;}
+    #loading {position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);color:white;background:rgba(0,0,0,.8);padding:14px 24px;border-radius:24px;font-size:18px;z-index:20;backdrop-filter:blur(6px);text-align:center;max-width:80%;}
+    #info {position:absolute;bottom:12px;left:12px;color:#ddd;background:rgba(0,0,0,.65);padding:8px 14px;border-radius:16px;font-size:12px;pointer-events:none;}
+  </style>
+</head>
+<body>
+  <div id="container">
+    <img id="video" alt="树莓派摄像头实时画面">
+    <div id="status">正在初始化...</div>
+    <div id="loading">⌛ 正在连接树莓派摄像头...</div>
+    <div id="info">树莓派本地识别 · 模型已预装 · 编号用于当前连续跟踪</div>
+  </div>
+  <script>
+    const video=document.getElementById('video');
+    const statusDiv=document.getElementById('status');
+    const loadingDiv=document.getElementById('loading');
+    let reconnectTimer=null;
+    let reconnectNeeded=true;
+    let lastSuccess=0;
+    function connect(){clearTimeout(reconnectTimer);video.src='/stream.mjpg?t='+Date.now();reconnectNeeded=false;}
+    video.onerror=()=>{reconnectNeeded=true;loadingDiv.style.display='block';loadingDiv.textContent='画面连接中断，正在重连…';};
+    async function poll(){
+      try{
+        const response=await fetch('/api/status',{cache:'no-store',signal:AbortSignal.timeout(5000)});
+        if(!response.ok)throw Error('HTTP '+response.status);
+        const data=await response.json();
+        if(data.ok){
+          if(reconnectNeeded||Date.now()-lastSuccess>7000)connect();
+          lastSuccess=Date.now();
+          loadingDiv.style.display='none';
+          statusDiv.textContent=`🐱 实时画面: ${data.count} 只 | 累计编号: ${data.total_ids} | 识别 ${data.fps} 帧/秒`;
+        }else{
+          reconnectNeeded=true;loadingDiv.style.display='block';
+          loadingDiv.textContent='⌛ '+(data.error||'等待摄像头恢复…');
+          statusDiv.textContent='摄像头暂不可用';
+        }
+      }catch(error){
+        reconnectNeeded=true;loadingDiv.style.display='block';loadingDiv.textContent='服务连接中断，正在重试…';
+        statusDiv.textContent='等待树莓派连接…';
+      }
+      setTimeout(poll,1000);
+    }
+    poll();
+  </script>
+</body>
+</html>

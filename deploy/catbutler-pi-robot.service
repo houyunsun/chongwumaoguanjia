@@ -1,0 +1,15 @@
+[Unit]
+Description=Cat Butler real Raspberry Pi camera and microphone agent
+After=network.target camera-preview.service catbutler-backend.service
+Requires=camera-preview.service
+
+[Service]
+WorkingDirectory=%h/catbutler/robot-mock
+EnvironmentFile=%h/catbutler/robot.env
+ExecStart=%h/catbutler/venv/bin/python robot.py
+Restart=on-failure
+RestartSec=3
+Environment=OPENBLAS_NUM_THREADS=1
+
+[Install]
+WantedBy=default.target

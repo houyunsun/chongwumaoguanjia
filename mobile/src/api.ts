@@ -1,7 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Keychain from 'react-native-keychain';
 
-export let server = 'https://cat.yhsun.cn';
+export let server = 'http://10.183.1.105:8000';
 export let token = '';
 let onExpired = () => {};
 export const setExpiredHandler = (handler: () => void) => {
@@ -22,10 +22,10 @@ export async function saveServer(value: string) {
   const v = value.trim().replace(/\/+$/, '');
   if (
     !/^https:\/\/[A-Za-z0-9.-]+(?::\d+)?$/.test(v) &&
-    !/^http:\/\/(10\.0\.2\.2|localhost|127\.0\.0\.1)(?::\d+)?$/.test(v)
+    !/^http:\/\/(10\.0\.2\.2|localhost|127\.0\.0\.1|10\.183\.1\.105|pitest\.local)(?::\d+)?$/.test(v)
   ) {
     throw new Error(
-      '请输入 HTTPS 域名，例如 https://cat.yhsun.cn；模拟器可使用 http://10.0.2.2:8000',
+      '请输入 HTTPS 域名，或树莓派地址 http://10.183.1.105:8000 / http://pitest.local:8000',
     );
   }
   server = v;

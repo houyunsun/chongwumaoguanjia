@@ -38,6 +38,8 @@ async def lifespan(app):
 
 
 app = FastAPI(title='猫咪管家 API', version='1.0.0', lifespan=lifespan)
+from .local import router as local_router
+app.include_router(local_router)
 robots = {}
 watchers = defaultdict(set)
 pending = {}
@@ -331,6 +333,7 @@ async def frame(file:UploadFile=File(...),d=Depends(device)):
         raw=await image_bytes(file)
         try: jpg,found=await run_in_threadpool(vision.recognize,raw,did,d['owner'])
         except ValueError as e: raise HTTPException(422,str(e))
+        except RuntimeError as e: raise HTTPException(503,str(e))
         frames[did]={'jpeg':jpg,'faces':found,'time':now(),'at':time.monotonic()}
         await publish(did,{'type':'recognition','faces':found,'time':frames[did]['time']})
         return {'faces':found,'time':frames[did]['time']}

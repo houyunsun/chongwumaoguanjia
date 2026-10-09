@@ -28,6 +28,10 @@ TOKEN=os.getenv('DEVICE_TOKEN','')
 MODE=os.getenv('ROBOT_MODE','mock')
 STORE=Path(os.getenv('ROBOT_DATA_DIR','./robot-data')); STORE.mkdir(parents=True,exist_ok=True)
 if MODE not in ('mock','real'): raise RuntimeError('ROBOT_MODE 只能是 mock 或 real')
+# PyAV wheels bundle ALSA with a build-time config prefix; use the host config.
+if Path('/usr/share/alsa/alsa.conf').exists():
+    os.environ.setdefault('ALSA_CONFIG_PATH','/usr/share/alsa/alsa.conf')
+    os.environ.setdefault('ALSA_CONFIG_DIR','/usr/share/alsa')
 
 
 def mock_image(t=None):
@@ -71,11 +75,26 @@ class MockAudio(AudioStreamTrack):
         return frame
 
 
+class ScaledVideo(VideoStreamTrack):
+    def __init__(self, source):
+        super().__init__()
+        self.source=source
+    async def recv(self):
+        frame=await self.source.recv()
+        scaled=frame.reformat(width=640,height=max(2,round(frame.height*640/frame.width/2)*2))
+        scaled.pts=frame.pts;scaled.time_base=frame.time_base
+        return scaled
+    def stop(self):
+        self.source.stop()
+        super().stop()
+
+
 class Robot:
     def __init__(self):
         self.http=httpx.AsyncClient(base_url=BASE,headers={'Authorization':'Bearer '+TOKEN},timeout=35,trust_env=False)
         self.cats=[];self.peers={};self.relay=MediaRelay();self.player=None
         self.latest=None;self.answered_commands=set()
+        self.microphone=None
         self.db=sqlite3.connect(STORE/'outbox.sqlite3')
         self.db.execute('CREATE TABLE IF NOT EXISTS outbox(id TEXT PRIMARY KEY,route TEXT,payload TEXT)')
         self.db.execute('CREATE TABLE IF NOT EXISTS offsets(path TEXT PRIMARY KEY,position INTEGER)');self.db.commit()
@@ -116,12 +135,19 @@ class Robot:
 
     async def real_camera(self):
         source=os.getenv('CAMERA_DEVICE','/dev/video0')
-        self.player=MediaPlayer(source,format=os.getenv('CAMERA_FORMAT','v4l2'),options={'video_size':'640x480','framerate':'15'})
+        fmt=os.getenv('CAMERA_FORMAT','v4l2')
+        options={'video_size':'640x480','framerate':'15'} if fmt=='v4l2' else {}
+        self.player=MediaPlayer(source,format=fmt,options=options,timeout=10 if source.startswith('http') else None)
         if not self.player.video:raise RuntimeError('摄像头未提供视频轨')
-        track=self.relay.subscribe(self.player.video)
+        # The live camera must drop old frames when inference or teardown stalls.
+        track=self.relay.subscribe(self.player.video,buffered=False)
         while True:
-            try:self.latest=(await track.recv()).to_image()
-            except Exception as e:log.error('摄像头中断：%s',e);await asyncio.sleep(2)
+            try:
+                self.latest=(await track.recv()).to_image()
+                self.latest.thumbnail((640,480))
+            except Exception as e:
+                self.latest=None
+                raise RuntimeError('摄像头连接中断，需要重新连接') from e
 
     async def telemetry(self):
         next_event=time.monotonic()+10
@@ -175,6 +201,9 @@ class Robot:
             for task in item['tasks']:task.cancel()
             for sink in item['sinks']:await sink.stop()
             for track in item['tracks']:track.stop()
+            if not self.peers and self.microphone and self.microphone.audio:
+                self.microphone.audio.stop()
+                self.microphone=None
 
     async def consume(self,track,sid):
         try:
@@ -207,9 +236,11 @@ class Robot:
             video,audio=MockVideo(),MockAudio()
         else:
             if not self.player:raise RuntimeError('真机摄像头尚未初始化')
-            video=self.relay.subscribe(self.player.video);audio=None
+            video=ScaledVideo(self.relay.subscribe(self.player.video,buffered=False));audio=None
             if os.getenv('AUDIO_INPUT'):
-                microphone=MediaPlayer(os.environ['AUDIO_INPUT'],format='alsa');audio=microphone.audio
+                if self.microphone is None:
+                    self.microphone=MediaPlayer(os.environ['AUDIO_INPUT'],format='alsa',options={'sample_rate':'48000','channels':'1'})
+                if self.microphone.audio:audio=self.relay.subscribe(self.microphone.audio,buffered=False)
         pc.addTrack(video);item['tracks'].append(video)
         if audio:pc.addTrack(audio);item['tracks'].append(audio)
         answer=await pc.createAnswer();await pc.setLocalDescription(answer)
@@ -237,6 +268,9 @@ class Robot:
                     finally:task.cancel()
             except Exception as e:log.warning('通话信令断开，将重连：%s',type(e).__name__)
             for sid in list(self.peers):await self.close_peer(sid)
+            if self.microphone and self.microphone.audio:
+                self.microphone.audio.stop()
+                self.microphone=None
             await asyncio.sleep(3)
 
     async def main(self):
@@ -250,6 +284,7 @@ class Robot:
                 if self.player.video:self.player.video.stop()
                 if self.player.audio:self.player.audio.stop()
             await self.http.aclose();self.db.close()
+            if self.microphone and self.microphone.audio:self.microphone.audio.stop()
 
 
 if __name__=='__main__':asyncio.run(Robot().main())

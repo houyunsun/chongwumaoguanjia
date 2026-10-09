@@ -1,0 +1,15 @@
+[Unit]
+Description=Offline cat detection live preview
+After=camera-preview.service
+Requires=camera-preview.service
+
+[Service]
+WorkingDirectory=%h/catbutler/pi-camera
+ExecStart=%h/catbutler/venv/bin/python %h/catbutler/pi-camera/preview.py
+Restart=always
+RestartSec=3
+Environment=OPENBLAS_NUM_THREADS=1
+Environment=DETECT_FPS=3
+
+[Install]
+WantedBy=default.target

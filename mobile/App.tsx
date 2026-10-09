@@ -407,7 +407,7 @@ function CatDetail({
         <Text style={[styles.text, {marginBottom: 15}]}>{cat.notes}</Text>
       )}
       <View style={styles.card}>
-        <Text style={styles.heading}>猫脸参考照片 · {cat.photo_count}/50</Text>
+        <Text style={styles.heading}>猫咪参考照片 · {cat.photo_count}/50</Text>
         <Text style={styles.muted}>
           建议上传 10–20
           张清晰正面照片，覆盖不同光照和轻微角度变化，每张只含一只猫。侧脸和相似毛色需真机验证。
@@ -633,10 +633,25 @@ function DevicePage({
       setBusy(false);
     }
   };
+  const connectLocal = async () => {
+    setBusy(true);
+    try {
+      await post('/api/local/connect');
+      refresh();
+      Alert.alert('已连接树莓派', '机器人正在接入摄像头与麦克风，设备状态将自动更新。');
+    } catch (e) {
+      showError(e);
+    } finally {
+      setBusy(false);
+    }
+  };
   return (
     <ScrollView contentContainerStyle={styles.scroll}>
       <Text style={styles.title}>机器人设备</Text>
       <Text style={styles.subtitle}>每台设备使用独立连接密钥。</Text>
+      {/^http:\/\/(10\.183\.1\.105|pitest\.local)(?::\d+)?$/.test(server) && (
+        <Button title="连接本机树莓派摄像头" busy={busy} onPress={connectLocal} />
+      )}
       <SourcePicker source={source} setSource={setSource} />
       {devices.map(d => (
         <View style={styles.card} key={d.id}>
@@ -883,7 +898,7 @@ function Monitor({devices}: {devices: Device[]}) {
                         f.number ? `猫 #${f.number}` : '未知猫',
                       )
                       .join(' · ')
-                  : '未检测到清晰猫脸'}
+                  : '当前未检测到猫'}
               </Text>
               <Text style={styles.muted}>
                 连续多帧一致且达到阈值才确认编号。未知访问不参与个体基线。
